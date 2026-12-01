@@ -1,5 +1,5 @@
 """Primorsko Bot - 1 prispevek denne na Facebook + Instagram stranky Balkanske potraviny Primorsko.
-Sude dny produkt z e-shopu, liche dny recept z bp.bpprimorsko.cz/recepty/. Nic se neopakuje.
+Sude dny produkt z e-shopu, liche dny recept z www.bpprimorsko.cz/recepty/. Nic se neopakuje.
 """
 import gzip, io, json, os, random, re, sys, time
 from datetime import datetime
@@ -7,9 +7,9 @@ from html import unescape
 from zoneinfo import ZoneInfo
 
 import requests
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
-SHOP = "https://bp.bpprimorsko.cz"
+SHOP = "https://www.bpprimorsko.cz"
 GRAPH = "https://graph.facebook.com/v21.0"
 LOG = "posted.json"
 
@@ -61,7 +61,7 @@ W, H = 1080, 1350
 TAGS_PRODUCT = "#bulharskepotraviny #balkanskepotraviny #primorsko #praha7 #holesovice #bulharsko #balkan #bulharskyobchod #sirene #kaskaval #ljutenica #bulgaria #българи #българивпрага #българскихрани"
 TAGS_RECIPE = "#bulharskerecepty #balkanskakuchyne #recept #vareni #bulharsko #balkan #primorsko #praha7 #holesovice #bulgarianfood #българскакухня #рецепта #българивчехия"
 FOOTER = ("📍 Balkánské potraviny Primorsko\nPlynární 1364/4, Praha 7 – Holešovice (kousek od metra Nádraží Holešovice)\n"
-          "🛒 E-shop s dovozem po celé ČR: bp.bpprimorsko.cz\n📞 +420 776 366 679")
+          "🛒 E-shop s dovozem po celé ČR: www.bpprimorsko.cz\n📞 +420 776 366 679")
 
 
 def log(*a):
@@ -248,10 +248,80 @@ def wrap(d, text, f, max_w, max_lines):
     return lines
 
 
+BG_TEXT = "www.bpprimorsko.cz"
+LIGHT = (200, 230, 201)
+
+
+def _gradient(w, h, top, bottom):
+    g = Image.new("RGB", (1, h))
+    for y in range(h):
+        t = y / max(1, h - 1)
+        g.putpixel((0, y), tuple(int(top[i] + (bottom[i] - top[i]) * t) for i in range(3)))
+    return g.resize((w, h))
+
+
+def background():
+    """Zelene pozadi, pres cele sikme radky napsano www.bpprimorsko.cz."""
+    bg = _gradient(W, H, DARK, GREEN).convert("RGBA")
+    big = 1900
+    layer = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    f = font("Poppins-Bold", 132)
+    tw = int(d.textlength(BG_TEXT, font=f))
+    step, gap = 215, 90
+    for row, y in enumerate(range(-40, big, step)):
+        x = -(tw + gap) + (row % 2) * (tw + gap) // 2
+        while x < big:
+            d.text((x, y), BG_TEXT, font=f, fill=(255, 255, 255, 36))
+            x += tw + gap
+    layer = layer.rotate(14, resample=Image.BICUBIC)
+    ox, oy = (big - W) // 2, (big - H) // 2
+    bg.alpha_composite(layer.crop((ox, oy, ox + W, oy + H)))
+    return bg.convert("RGB")
+
+
+def _trim_white(im, thr=242):
+    """Orizne bile okraje produktove fotky, aby byl produkt co nejvetsi."""
+    g = im.convert("L").point(lambda v: 255 if v < thr else 0)
+    box = g.getbbox()
+    if not box:
+        return im
+    pad = int(0.03 * max(im.size))
+    l, t, r, b = box
+    return im.crop((max(0, l - pad), max(0, t - pad), min(im.width, r + pad), min(im.height, b + pad)))
+
+
+def _is_packshot(im):
+    """Produktova fotka = svetle (bile) okraje; fotka hotoveho jidla = ne."""
+    s = im.convert("L").resize((60, 60))
+    px = [s.getpixel((i, 0)) for i in range(60)] + [s.getpixel((i, 59)) for i in range(60)] + \
+         [s.getpixel((0, i)) for i in range(60)] + [s.getpixel((59, i)) for i in range(60)]
+    return sum(px) / len(px) > 225
+
+
+def _tile(im, w, h, radius=40):
+    t = Image.new("RGB", (w, h), WHITE)
+    if _is_packshot(im):
+        ph = ImageOps.contain(_trim_white(im), (w - 40, h - 40), Image.LANCZOS)
+        t.paste(ph, ((w - ph.width) // 2, (h - ph.height) // 2))
+    else:
+        t = ImageOps.fit(im, (w, h), Image.LANCZOS, centering=(0.5, 0.5))
+    mask = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, w - 1, h - 1], radius=radius, fill=255)
+    return t, mask
+
+
+def _shadow(canvas, x, y, w, h, radius=40):
+    sh = Image.new("RGBA", (w + 120, h + 120), (0, 0, 0, 0))
+    ImageDraw.Draw(sh).rounded_rectangle([60, 60, 60 + w, 60 + h], radius=radius, fill=(0, 0, 0, 150))
+    sh = sh.filter(ImageFilter.GaussianBlur(20))
+    base = canvas.convert("RGBA")
+    base.alpha_composite(sh, (x - 60, y - 60 + 14))
+    return base.convert("RGB")
+
+
 def render(img_url, kicker, title, sub, out="post.jpg"):
-    canvas = Image.new("RGB", (W, H), WHITE)
-    d = ImageDraw.Draw(canvas)
-    band_h = 360
+    """Novy vzhled: mohutna fotka na zelenem pozadi, v pozadi napsano www.bpprimorsko.cz, bez ceny."""
     urls = [u for u in (img_url if isinstance(img_url, list) else [img_url]) if u]
     photos = []
     for u in urls:
@@ -259,35 +329,41 @@ def render(img_url, kicker, title, sub, out="post.jpg"):
             photos.append(Image.open(io.BytesIO(get(u).content)).convert("RGB"))
         except Exception as e:
             log("foto nelze nacist", u, e)
+    return compose(photos, kicker, title, sub, out)
+
+
+def compose(photos, kicker, title, sub, out="post.jpg"):
     if not photos:
         raise RuntimeError("Prispevek nema zadnou fotku - nepublikuji prazdny obrazek")
-    area_w, area_h, top = W - 120, H - band_h - 140, 70
+    canvas = background()
+    m, gap = 44, 16
+    area_w, area_h = W - 2 * m, 920
+    photos = photos[:3]
     if len(photos) == 1:
-        ph = ImageOps.contain(photos[0], (area_w, area_h))
-        canvas.paste(ph, ((W - ph.width) // 2, top + (area_h - ph.height) // 2))
+        cells = [(m, m, area_w, area_h)]
     else:
-        # 2 fotky vedle sebe, 3 = jedna velka nahore + dve dole
-        gap = 20
+        top_h = int(area_h * 0.62)
+        cells = [(m, m, area_w, top_h)]
+        low_h = area_h - top_h - gap
         if len(photos) == 2:
-            cells = [(60, top, area_w // 2 - gap // 2, area_h), (60 + area_w // 2 + gap // 2, top, area_w // 2 - gap // 2, area_h)]
+            cells.append((m, m + top_h + gap, area_w, low_h))
         else:
-            hh = (area_h - gap) // 2
             hw = (area_w - gap) // 2
-            cells = [(60, top, area_w, hh), (60, top + hh + gap, hw, hh), (60 + hw + gap, top + hh + gap, hw, hh)]
-        for ph, (x, y, cw, ch) in zip(photos, cells):
-            ph = ImageOps.contain(ph, (cw, ch))
-            canvas.paste(ph, (x + (cw - ph.width) // 2, y + (ch - ph.height) // 2))
-    d.rectangle([0, H - band_h, W, H], fill=GREEN)
-    d.rectangle([0, 0, W, 14], fill=GREEN)
-    fk, ft, fs = font("Poppins-Medium", 34), font("Poppins-Bold", 54), font("Poppins-Medium", 30)
-    y = H - band_h + 34
-    d.text((60, y), kicker.upper(), font=fk, fill=(200, 230, 201))
-    y += 56
-    for line in wrap(d, title, ft, W - 120, 2):
-        d.text((60, y), line, font=ft, fill=WHITE)
-        y += 66
-    d.text((60, H - 60), sub, font=fs, fill=WHITE, anchor="ls")
-    canvas.save(out, "JPEG", quality=92)
+            cells += [(m, m + top_h + gap, hw, low_h), (m + hw + gap, m + top_h + gap, hw, low_h)]
+    for ph, (x, y, cw, ch) in zip(photos, cells):
+        canvas = _shadow(canvas, x, y, cw, ch)
+        tile, mask = _tile(ph, cw, ch)
+        canvas.paste(tile, (x, y), mask)
+    d = ImageDraw.Draw(canvas)
+    fk, ft, fs = font("Poppins-Medium", 32), font("Poppins-Bold", 62), font("Poppins-Medium", 30)
+    y = m + area_h + 34
+    d.text((m + 8, y), kicker.upper(), font=fk, fill=LIGHT)
+    y += 54
+    for line in wrap(d, title, ft, W - 2 * m - 16, 2):
+        d.text((m + 8, y), line, font=ft, fill=WHITE)
+        y += 74
+    d.text((m + 8, H - 38), sub, font=fs, fill=LIGHT, anchor="ls")
+    canvas.save(out, "JPEG", quality=93)
     return out
 
 
@@ -361,14 +437,14 @@ def main():
         if not r:
             raise RuntimeError("Zadny recept s fotkou")
         cap = recipe_caption(r)
-        render(r["imgs"], "Recept dne · " + (r["label"] or "Balkánská kuchyně"), r["name"], "bp.bpprimorsko.cz/recepty")
+        render(r["imgs"], "Recept dne · " + (r["label"] or "Balkánská kuchyně"), r["name"], "www.bpprimorsko.cz/recepty")
         key = r["name"]
     else:
         p = pick_product(data["products"])
         if not p:
             data["products"], p = [], pick_product([])
         cap = product_caption(p)
-        render(p["img"], "Balkánské potraviny Primorsko", p["name"], ("%.2f" % p["price"]).replace(".", ",") + " Kč · Praha 7 – Holešovice")
+        render(p["img"], "Balkánské potraviny Primorsko", p["name"], "Praha 7 – Holešovice")
         key = p["url"]
     log("Typ:", kind, "|", key)
     log(cap)
