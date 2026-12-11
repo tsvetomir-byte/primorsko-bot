@@ -12,6 +12,15 @@ on:
       kind:
         description: "product / recipe (prazdne = podle dne)"
         default: ""
+      custom_caption:
+        description: "Vlastni text prispevku (\n = novy radek)"
+        default: ""
+      custom_images:
+        description: "Vlastni fotky - adresy oddelene carkou"
+        default: ""
+      custom_title:
+        description: "Vlastni nadpis na obrazku"
+        default: ""
 
 permissions:
   contents: write
@@ -42,6 +51,9 @@ jobs:
           DRY_RUN: ${{ github.event.inputs.dry_run || '0' }}
           FORCE: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}
           KIND: ${{ github.event.inputs.kind }}
+          CUSTOM_CAPTION: ${{ github.event.inputs.custom_caption }}
+          CUSTOM_IMAGES: ${{ github.event.inputs.custom_images }}
+          CUSTOM_TITLE: ${{ github.event.inputs.custom_title }}
         run: python post.py
       - name: Dotazy na e-mail
         if: github.event_name == 'schedule' && github.event.schedule == '35 * * * *'
