@@ -430,7 +430,13 @@ def main():
         log("Dnes už bylo publikováno")
         return
     kind = os.environ.get("KIND") or ("product" if now.toordinal() % 2 == 0 else "recipe")
-    if kind == "recipe":
+    if os.environ.get("CUSTOM_CAPTION"):
+        kind = "recipe"
+        title = os.environ.get("CUSTOM_TITLE") or "Recept dne"
+        cap = os.environ["CUSTOM_CAPTION"].replace("\\n", "\n") + "\n\n" + FOOTER + "\n\n" + TAGS_RECIPE
+        render([u.strip() for u in os.environ.get("CUSTOM_IMAGES", "").split(",") if u.strip()], "Recept dne · Bulharská kuchyně", title, "www.bpprimorsko.cz/recepty")
+        key = title
+    elif kind == "recipe":
         r = pick_recipe(data["recipes"])
         if not r:
             data["recipes"], r = [], pick_recipe([])
