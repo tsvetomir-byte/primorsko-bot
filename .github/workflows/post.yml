@@ -2,7 +2,7 @@ name: Primorsko - denni prispevek (11:00) a hlidani dotazu
 
 on:
   schedule:
-    - cron: "5 9,10 * * *"      # prispevek kolem 11:00 Praha (skript hlida hodinu)
+    # - cron: "5 9,10 * * *"      # prispevek kolem 11:00 Praha (skript hlida hodinu)
     - cron: "35 * * * *"        # kazdou hodinu kontrola novych dotazu
   workflow_dispatch:
     inputs:
